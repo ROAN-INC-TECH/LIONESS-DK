@@ -3,9 +3,8 @@
 // 𝙼𝚈 𝙽𝚄𝙼𝙱𝙴𝚁 : +237689301479
 
 
-Global.owner = [
-  process.env.OWNER_NUMBER || "237689301479",
-  "2349165133527"
+global.owner = [
+  process.env.OWNER_NUMBER || "237689301479", "2349165133527"
 ];
 
 global.botName = process.env.BOT_NAME || "𝙻𝙸𝙾𝙽𝙴𝚂𝚂 𝙳𝙺";
