@@ -1,0 +1,24 @@
+{
+  "name": "LIONESS-DK",
+  "version": "1.0.0",
+  "description": "𝚆𝙷𝙰𝚃𝚂𝙰𝙿𝙿 𝙱𝙾𝚃 𝙳𝙴𝙿𝙻𝙾𝚈 𝚄𝚂𝙸𝙽𝙶 𝚃𝙴𝚁𝙼𝚄𝚇",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "keywords": [
+    "whatsapp-bot",
+    "baileys",
+    "lioness-bot"
+  ],
+  "author": "MR ROAN",
+  "license": "MIT",
+  "dependencies": {
+    "@whiskeysockets/baileys": "latest",
+    "pino": "^9.0.0",
+    "sharp": "^0.33.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
