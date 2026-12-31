@@ -10,6 +10,6 @@ global.owner = [
 global.ownerName = process.env.OWNER_NAME || "𝙼𝚁 𝚁𝙾𝙰𝙽";
 
 global.botName = process.env.BOT_NAME || "𝙻𝙸𝙾𝙽𝙴𝚂𝚂 𝙳𝙺";
-global.prefix = process.env.PREFIX || ".";
+global.prefix = process.env.BOT_PREFIX || ".";
 // Bot number for the pairing code (without +). Leave empty to use QR login.
 global.phoneNumber = process.env.PHONE_NUMBER || "";

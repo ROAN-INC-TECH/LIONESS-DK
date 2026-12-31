@@ -86,8 +86,8 @@ async function startBot() {
     if (connection === "close") {
       const statusCode = lastDisconnect?.error?.output?.statusCode;
       const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-      console.log("Connection closed. Reconnect:", shouldReconnect);
-      if (shouldReconnect) startBot();
+      console.log("Connection closed. Code:", statusCode, "Reconnect:", shouldReconnect);
+      if (shouldReconnect) setTimeout(startBot, 3000);
       else console.log("Logged out. Delete the session folder and run again.");
     } else if (connection === "open") {
       console.log("\n╭━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╮");
