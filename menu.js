@@ -3,12 +3,12 @@
 // 𝙼𝚈 𝙽𝚄𝙼𝙱𝙴𝚁 : +237689301479
 
 
-function buildMenu({ botName, prefix, owner, runtime }) {
-  const ownerName = owner || '𝙼𝚁 𝚁𝙾𝙰𝙽';
+function buildMenu({ botName, prefix, owner, ownerName, runtime }) {
+  const displayOwner = ownerName || '𝙼𝚁 𝚁𝙾𝙰𝙽';
 
   return (
     `˚‧º·˚ ₊˚‧º·˚ 🎀 *${botName}* 🎀 ˚‧º·˚ ₊˚‧º·˚\n` +
-    `  ✦ *👑 𝙾𝚆𝙽𝙴𝚁: ${ownerName}*\n` +
+    `  ✦ *👑 𝙾𝚆𝙽𝙴𝚁: ${displayOwner}*\n` +
     `  ✦ *⏳ 𝚁𝚄𝙽𝚃𝙸𝙼𝙴: ${runtime}*\n` +
     `  ✦ *🌷 𝙿𝚁𝙴𝙵𝙸𝚇: ${prefix}*\n` +
     `· • — — — ✦ ⋅ 🎀 ⋅ ✦ — — — • ·\n\n` +
