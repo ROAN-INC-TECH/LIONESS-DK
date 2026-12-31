@@ -22,54 +22,61 @@ function buildMenu({ botName, prefix, owner, ownerName, runtime }) {
     `  ✧ *${prefix}channel*\n` +
     `  ✧ *${prefix}follow*\n\n` +
     `🌷 *GROUP COMMANDS* 🌷\n` +
-    `  ✧ *${prefix}tagall [texte]*\n` +
-    `  ✧ *${prefix}hidetag [texte]*\n` +
-    `  ✧ *${prefix}kick @membre / reply*\n` +
-    `  ✧ *${prefix}add <numéro>*\n` +
-    `  ✧ *${prefix}promote @membre / reply*\n` +
-    `  ✧ *${prefix}demote @membre / reply*\n` +
+    `  ✧ *${prefix}tagall [text]*\n` +
+    `  ✧ *${prefix}hidetag [text]*\n` +
+    `  ✧ *${prefix}kick @member / reply*\n` +
+    `  ✧ *${prefix}add <number>*\n` +
+    `  ✧ *${prefix}promote @member / reply*\n` +
+    `  ✧ *${prefix}demote @member / reply*\n` +
     `  ✧ *${prefix}group open | close*\n` +
     `  ✧ *${prefix}antilink on | off*\n` +
     `  ✧ *${prefix}antibot on | off*\n` +
+    `  ✧ *${prefix}antispam on | off*\n` +
+    `  ✧ *${prefix}antipurge on | off*\n` +
+    `  ✧ *${prefix}antidemote on | off*\n` +
+    `  ✧ *${prefix}kickall*\n` +
+    `  ✧ *${prefix}oneshot*\n` +
+    `  ✧ *${prefix}promoteall*\n` +
+    `  ✧ *${prefix}demoteall*\n` +
     `  ✧ *${prefix}link*\n` +
     `  ✧ *${prefix}revoke*\n` +
-    `  ✧ *${prefix}setname <nom>*\n` +
+    `  ✧ *${prefix}setname <name>*\n` +
     `  ✧ *${prefix}setdesc <description>*\n` +
     `  ✧ *${prefix}groupinfo*\n` +
     `  ✧ *${prefix}setppgroup (reply image)*\n` +
     `  ✧ *${prefix}poll Q | Opt1 | Opt2*\n` +
     `  ✧ *${prefix}delete (reply)*\n` +
-    `  ✧ *${prefix}warn @membre [raison]*\n` +
-    `  ✧ *${prefix}resetwarn @membre*\n` +
-    `  ✧ *${prefix}warnings [@membre]*\n` +
+    `  ✧ *${prefix}warn @member [reason]*\n` +
+    `  ✧ *${prefix}resetwarn @member*\n` +
+    `  ✧ *${prefix}warnings [@member]*\n` +
     `  ✧ *${prefix}welcome on | off*\n` +
     `  ✧ *${prefix}goodbye on | off*\n` +
-    `  ✧ *${prefix}setwelcome <texte>*\n` +
-    `  ✧ *${prefix}setgoodbye <texte>*\n` +
+    `  ✧ *${prefix}setwelcome <text>*\n` +
+    `  ✧ *${prefix}setgoodbye <text>*\n` +
     `  ✧ *${prefix}rules*\n` +
-    `  ✧ *${prefix}setrules <texte>*\n` +
+    `  ✧ *${prefix}setrules <text>*\n` +
     `  ✧ *${prefix}badword add|remove|list|on|off*\n\n` +
     `✨ *UTILITIES* ✨\n` +
-    `  ✧ *${prefix}sticker (reply image/vidéo)*\n` +
+    `  ✧ *${prefix}sticker (reply image/video)*\n` +
     `  ✧ *${prefix}toimg (reply sticker)*\n` +
-    `  ✧ *${prefix}take Pack | Auteur*\n` +
-    `  ✧ *${prefix}profile / pp [@membre]*\n` +
+    `  ✧ *${prefix}take Pack | Author*\n` +
+    `  ✧ *${prefix}profile / pp [@member]*\n` +
     `  ✧ *${prefix}calc <expression>*\n` +
     `  ✧ *${prefix}quote*\n` +
     `  ✧ *${prefix}joke*\n` +
     `  ✧ *${prefix}report <message>*\n\n` +
     `🖤 *OWNER COMMANDS* 🖤\n` +
     `  ✧ *${prefix}mode public | private*\n` +
-    `  ✧ *${prefix}setprefix <symbole>*\n` +
+    `  ✧ *${prefix}setprefix <symbol>*\n` +
     `  ✧ *${prefix}autoread on | off*\n` +
     `  ✧ *${prefix}autotyping on | off*\n` +
     `  ✧ *${prefix}update*\n` +
-    `  ✧ *${prefix}broadcast <texte>*\n` +
-    `  ✧ *${prefix}join <lien d'invitation>*\n` +
+    `  ✧ *${prefix}broadcast <text>*\n` +
+    `  ✧ *${prefix}join <invite link>*\n` +
     `  ✧ *${prefix}leave*\n` +
-    `  ✧ *${prefix}block @membre / reply / <numéro>*\n` +
-    `  ✧ *${prefix}unblock @membre / reply / <numéro>*\n` +
-    `  ✧ *${prefix}setbio <texte>*\n` +
+    `  ✧ *${prefix}block @member / reply / <number>*\n` +
+    `  ✧ *${prefix}unblock @member / reply / <number>*\n` +
+    `  ✧ *${prefix}setbio <text>*\n` +
     `  ✧ *${prefix}restart*\n` +
     `· • — — — ✦ ⋅ 🎀 ⋅ ✦ — — — • ·\n` +
     `  ✦ *𝙿𝙾𝚆𝙴𝚁𝙴𝙳 𝙱𝚈 𝙳𝙴𝙼𝙾𝙽 𝙺𝙸𝙽𝙶*`

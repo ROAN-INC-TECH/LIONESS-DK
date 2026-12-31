@@ -8,6 +8,11 @@ const startTime = Date.now();
 // Groups where antilink is enabled (in-memory: reset on restart)
 const antilinkGroups = new Set();
 const antibotGroups = new Set();
+const antispamGroups = new Set();
+const antipurgeGroups = new Set();
+const antidemoteGroups = new Set();
+const spamTracker = new Map(); // "group_user" -> message timestamps
+const purging = new Set(); // groups where a mass removal is running
 // Bot mode: "public" (everyone) or "private" (owner only) — reset on restart
 let botMode = "private";
 // Warnings per group: key "groupId_userId" -> count
@@ -21,6 +26,9 @@ try {
   const d = JSON.parse(fs.readFileSync(DATA, "utf8"));
   d.antilink.forEach((g) => antilinkGroups.add(g));
   d.antibot.forEach((g) => antibotGroups.add(g));
+  (d.antispam || []).forEach((g) => antispamGroups.add(g));
+  (d.antipurge || []).forEach((g) => antipurgeGroups.add(g));
+  (d.antidemote || []).forEach((g) => antidemoteGroups.add(g));
   d.warnings.forEach(([k, v]) => warnings.set(k, v));
   d.settings.forEach(([k, v]) => groupSettings.set(k, v));
   botMode = d.mode;
@@ -28,11 +36,12 @@ try {
   global.autoread = !!d.autoread;
   global.autotyping = !!d.autotyping;
 } catch (e) {
-  if (e.code !== "ENOENT") console.log("data.json illisible:", e.message);
+  if (e.code !== "ENOENT") console.log("Unreadable data.json:", e.message);
 }
 function save() {
   fs.writeFileSync(DATA, JSON.stringify({
-    antilink: [...antilinkGroups], antibot: [...antibotGroups], warnings: [...warnings],
+    antilink: [...antilinkGroups], antibot: [...antibotGroups], antispam: [...antispamGroups],
+    antipurge: [...antipurgeGroups], antidemote: [...antidemoteGroups], warnings: [...warnings],
     settings: [...groupSettings], mode: botMode,
     prefix: global.prefix, autoread: !!global.autoread, autotyping: !!global.autotyping,
   }));
@@ -89,6 +98,41 @@ async function getGroupInfo(sock, groupId) {
   const admins = metadata.participants.filter((p) => p.admin).flatMap((p) => [p.id, p.phoneNumber, p.lid].filter(Boolean));
   return { metadata, admins };
 }
+
+const PHOTO = path.join(__dirname, "assets", "lioness.jpg");
+
+// Every text message leaves with lioness.jpg (falls back to plain text if the image fails)
+function withPhoto(sock) {
+  const send = async (jid, content, opts) => {
+    if (content.text && !content.edit) {
+      const { text, ...rest } = content;
+      try {
+        return await sock.sendMessage(jid, { ...rest, image: fs.readFileSync(PHOTO), caption: text }, opts);
+      } catch (e) {
+        console.log("Photo error:", e.message);
+      }
+    }
+    return sock.sendMessage(jid, content, opts);
+  };
+  return new Proxy(sock, {
+    get: (t, key) => (key === "sendMessage" ? send : typeof t[key] === "function" ? t[key].bind(t) : t[key]),
+  });
+}
+
+const num = (jid) => String(jid || "").split("@")[0].split(":")[0];
+const idsOf = (p) => [p.id, p.phoneNumber, p.lid].filter(Boolean).map(num);
+const isMe = (sock, p) => {
+  const mine = [sock.user?.id, sock.user?.lid].filter(Boolean).map(num);
+  return idsOf(p).some((n) => mine.includes(n));
+};
+const findMember = (metadata, jid) => metadata.participants.find((p) => idsOf(p).includes(num(jid)));
+const isOwnerMember = (p) => idsOf(p).some((n) => isOwner(n));
+const isPrivileged = (msg, sender) =>
+  msg.key.fromMe || isOwner(sender) || isOwner(msg.key.participantAlt || msg.key.remoteJidAlt || sender);
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Heuristic only: WhatsApp does not say which messages come from a bot
+const looksLikeBot = (id = "") => (/^BAE5/.test(id) && id.length === 16) || /[^0-9A-F]/.test(id);
 
 // Extracts target JID(s) from mention, quoted message, or typed number
 function extractTargets(msg, args) {
@@ -149,7 +193,7 @@ async function videoToWebp(buffer) {
     fs.writeFileSync(input, buffer);
     await new Promise((res, rej) => execFile("ffmpeg", ["-i", input, "-t", "6", "-vf",
       "fps=12,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:-1:-1:color=0x00000000,format=rgba",
-      "-loop", "0", "-an", "-vcodec", "libwebp", "-q:v", "50", out], (e) => (e ? rej(new Error("ffmpeg requis")) : res())));
+      "-loop", "0", "-an", "-vcodec", "libwebp", "-q:v", "50", out], (e) => (e ? rej(new Error("ffmpeg is required")) : res())));
     return fs.readFileSync(out);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -174,27 +218,55 @@ async function renameSticker(buffer, pack, author) {
   return img.save(null);
 }
 
-async function handleCommand({ sock, msg, from, sender, isGroup, command, args, body }) {
+async function handleCommand({ sock: rawSock, msg, from, sender, isGroup, command, args, body }) {
+  const sock = withPhoto(rawSock);
   const reply = (title, bodyText) =>
     sock.sendMessage(from, { text: styleMsg(title, bodyText) }, { quoted: msg });
   const prefix = global.prefix;
 
-  // ---- Antilink / Antibot : admins, owner et bot lui-même exemptés ----
+  // ---- Protections: group admins, owner and the bot itself are exempt ----
   if (isGroup && !msg.key.fromMe && !isOwner(sender)) {
     const isLink = antilinkGroups.has(from) && /(chat\.whatsapp\.com\/|whatsapp\.com\/channel\/)[A-Za-z0-9]+/i.test(body);
-    // Heuristique : préfixe d'ID utilisé par certaines bibliothèques de bots
-    const isBot = antibotGroups.has(from) && /^BAE5/.test(msg.key.id || "") && msg.key.id.length === 16;
-    if (isLink || isBot) {
+    const isBot = antibotGroups.has(from) && looksLikeBot(msg.key.id);
+    const isPurge = antipurgeGroups.has(from) && /^[.!#\/]\s*(kickall|oneshot)\b/i.test(body);
+    let spamCount = 0;
+    if (antispamGroups.has(from) && !msg.message.reactionMessage && !msg.message.protocolMessage) {
+      const key = `${from}_${sender}`;
+      const now = Date.now();
+      const times = (spamTracker.get(key) || []).filter((t) => now - t < 7000);
+      times.push(now);
+      spamTracker.set(key, times);
+      spamCount = times.length;
+    }
+    if (isLink || isBot || isPurge || spamCount > 5) {
       try {
         const { admins } = await getGroupInfo(sock, from);
-        if (!admins.includes(sender)) {
-          await sock.sendMessage(from, { delete: msg.key });
-          await sock.groupParticipantsUpdate(from, [sender], "remove");
-          await reply(isBot ? "ANTIBOT" : "ANTILINK", isBot ? "✧ Bot détecté et retiré. 🤖" : "✧ Lien détecté : membre retiré. 🖤");
+        const isAdmin = admins.includes(sender);
+        if (isPurge && isAdmin) {
+          await sock.groupParticipantsUpdate(from, [sender], "demote");
+          await reply("ANTIPURGE", "✧ Purge attempt detected: you have been demoted. 🛡️");
           return;
         }
+        if (!isAdmin) {
+          if (isLink) {
+            await sock.sendMessage(from, { delete: msg.key });
+            await sock.groupParticipantsUpdate(from, [sender], "remove");
+            await reply("ANTILINK", "✧ Link detected: member removed. 🖤");
+            return;
+          }
+          if (isBot) {
+            await sock.sendMessage(from, { delete: msg.key });
+            return;
+          }
+          if (spamCount > 5) {
+            await sock.sendMessage(from, { delete: msg.key });
+            if (spamCount === 6) await reply("ANTISPAM", "✧ Slow down! Keep spamming and you will be removed. ⚠️");
+            if (spamCount === 10) await sock.groupParticipantsUpdate(from, [sender], "remove");
+            return;
+          }
+        }
       } catch (e) {
-        console.log("Protection (le bot est-il admin ?):", e.message);
+        console.log("Protection error (is the bot admin?):", e.message);
       }
     }
   }
@@ -229,9 +301,8 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
   switch (command) {
     case "ping": {
       const start = Date.now();
-      const sent = await sock.sendMessage(from, { text: styleMsg("PING", "✧ Checking my heartbeat for you... 🎀") }, { quoted: msg });
-      const ms = Date.now() - start;
-      return sock.sendMessage(from, { text: styleMsg("PONG", `✧ Speed: *${ms}ms* — smooth & fabulous! ✨`), edit: sent.key });
+      await sock.sendMessage(from, { react: { text: "🎀", key: msg.key } });
+      return reply("PONG", `✧ Speed: *${Date.now() - start}ms* — smooth & fabulous! ✨`);
     }
 
     case "alive": {
@@ -290,7 +361,7 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
 
     case "channel":
     case "chaine": {
-      return sock.sendMessage(from, { text: styleMsg("CHAÎNE", `✧ ${LINK}`), contextInfo: await channelContext(sock) }, { quoted: msg });
+      return sock.sendMessage(from, { text: styleMsg("CHANNEL", `✧ ${LINK}`), contextInfo: await channelContext(sock) }, { quoted: msg });
     }
 
     case "follow": {
@@ -298,11 +369,11 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
       if (!(msg.key.fromMe || isOwner(sender))) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
       const ch = await getChannel(sock);
       try {
-        if (!ch) throw new Error("introuvable");
+        if (!ch) throw new Error("not found");
         await sock.newsletterFollow(ch.jid);
-        return reply("CHAÎNE", "✧ Tu suis maintenant la chaîne ! 🎀");
+        return reply("CHANNEL", "✧ You are now following the channel! 🎀");
       } catch (e) {
-        return reply("CHAÎNE", `✧ Suis-la ici : ${LINK}`);
+        return reply("CHANNEL", `✧ Follow it here: ${LINK}`);
       }
     }
 
@@ -373,6 +444,10 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
       if (!admins.includes(sender)) return reply("ACCESS DENIED", "✧ Admins only, sweetie! 🖤");
       const targets = extractTargets(msg, args);
       if (!targets.length) return reply("DEMOTE", "✧ Mention or reply to the member to demote, babe.");
+      if (antidemoteGroups.has(from) && !isPrivileged(msg, sender)) {
+        await sock.groupParticipantsUpdate(from, [sender], "demote").catch(() => {});
+        return reply("ANTIDEMOTE", "✧ Demoting admins is locked here: you have been demoted. 🛡️");
+      }
       try {
         await sock.groupParticipantsUpdate(from, targets, "demote");
         return reply("DEMOTE", "✧ Done! Admin role removed. ✨");
@@ -401,16 +476,63 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
     }
 
     case "antilink":
-    case "antibot": {
+    case "antibot":
+    case "antispam":
+    case "antipurge":
+    case "antidemote": {
       if (!isGroup) return reply("GROUP ONLY", "✧ This command only works inside groups, darling. 🌷");
       const { admins } = await getGroupInfo(sock, from);
-      if (!(msg.key.fromMe || isOwner(sender) || admins.includes(sender))) return reply("ACCESS DENIED", "✧ Admins only, sweetie! 🖤");
+      if (!(isPrivileged(msg, sender) || admins.includes(sender))) return reply("ACCESS DENIED", "✧ Admins only, sweetie! 🖤");
       const value = parseOnOff(args[0]);
       const title = command.toUpperCase();
       if (value === null) return reply(title, `✧ Use *${prefix}${command} on* or *${prefix}${command} off*.`);
-      const set = command === "antilink" ? antilinkGroups : antibotGroups;
+      const set = { antilink: antilinkGroups, antibot: antibotGroups, antispam: antispamGroups, antipurge: antipurgeGroups, antidemote: antidemoteGroups }[command];
       value ? set.add(from) : set.delete(from);
-      return reply(title, `✧ ${title} : *${value ? "ON" : "OFF"}* (le bot doit être admin).`);
+      return reply(title, `✧ ${title}: *${value ? "ON" : "OFF"}* (the bot must be admin).`);
+    }
+
+    case "kickall":
+    case "oneshot":
+    case "promoteall":
+    case "demoteall": {
+      const title = command.toUpperCase();
+      if (!isGroup) return reply("GROUP ONLY", "✧ This command only works inside groups, darling. 🌷");
+      const { metadata, admins } = await getGroupInfo(sock, from);
+      // Group admin required: being the bot owner is not enough to wipe someone's group
+      if (!(msg.key.fromMe || admins.includes(sender))) return reply("ACCESS DENIED", "✧ Group admins only, sweetie! 🖤");
+      if (!metadata.participants.some((p) => p.admin && isMe(sock, p))) return reply("ADMIN REQUIRED", "✧ Give me admin rights first! 👑");
+
+      const removal = command === "kickall" || command === "oneshot";
+      if (removal && antipurgeGroups.has(from)) return reply("ANTIPURGE", `✧ Antipurge is *ON*. Use *${prefix}antipurge off* first. 🛡️`);
+      if (command === "demoteall" && antidemoteGroups.has(from) && !isPrivileged(msg, sender)) {
+        await sock.groupParticipantsUpdate(from, [sender], "demote").catch(() => {});
+        return reply("ANTIDEMOTE", "✧ Demoting admins is locked here: you have been demoted. 🛡️");
+      }
+
+      const me = findMember(metadata, sender);
+      const targets = metadata.participants.filter((p) => {
+        if (isMe(sock, p) || isOwnerMember(p) || p === me) return false;
+        if (command === "demoteall") return p.admin && p.admin !== "superadmin";
+        return !p.admin;
+      }).map((p) => p.id);
+      if (!targets.length) return reply(title, "✧ Nobody to process.");
+
+      const action = removal ? "remove" : command === "promoteall" ? "promote" : "demote";
+      const size = command === "kickall" ? 20 : targets.length;
+      if (removal) purging.add(from); // no goodbye flood during a mass removal
+      let done = 0;
+      try {
+        for (let i = 0; i < targets.length; i += size) {
+          const res = await sock.groupParticipantsUpdate(from, targets.slice(i, i + size), action);
+          done += res.filter((r) => String(r.status) === "200").length;
+          if (i + size < targets.length) await pause(2000);
+        }
+      } catch (e) {
+        return reply(`${title} FAILED`, `✧ Stopped after ${done}/${targets.length}: ${e.message}`);
+      } finally {
+        if (removal) setTimeout(() => purging.delete(from), 15000);
+      }
+      return reply(title, `✧ Done: *${done}/${targets.length}* member(s) processed. ✨`);
     }
 
     case "link": {
@@ -673,24 +795,24 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
 
     case "toimg": {
       const sticker = await downloadQuotedOrDirectMedia(sock, msg, "stickerMessage");
-      if (!sticker) return reply("TOIMG", `✧ Réponds à un sticker avec *${prefix}toimg*.`);
+      if (!sticker) return reply("TOIMG", `✧ Reply to a sticker with *${prefix}toimg*.`);
       try {
         const png = await require("sharp")(sticker).png().toBuffer();
         return sock.sendMessage(from, { image: png }, { quoted: msg });
       } catch (e) {
-        return reply("TOIMG", `✧ Conversion impossible : ${e.message}`);
+        return reply("TOIMG", `✧ Conversion failed: ${e.message}`);
       }
     }
 
     case "take": {
       const sticker = await downloadQuotedOrDirectMedia(sock, msg, "stickerMessage");
-      if (!sticker) return reply("TAKE", `✧ Réponds à un sticker avec *${prefix}take Pack | Auteur*.`);
+      if (!sticker) return reply("TAKE", `✧ Reply to a sticker with *${prefix}take Pack | Author*.`);
       const [pack, author] = args.join(" ").split("|").map((x) => x.trim());
       try {
         const out = await renameSticker(sticker, pack || global.botName, author || global.ownerName);
         return sock.sendMessage(from, { sticker: out }, { quoted: msg });
       } catch (e) {
-        return reply("TAKE", `✧ Impossible : ${e.message}`);
+        return reply("TAKE", `✧ Failed: ${e.message}`);
       }
     }
 
@@ -700,25 +822,25 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
       if (!(msg.key.fromMe || isOwner(sender) || isOwner(msg.key.participantAlt || msg.key.remoteJidAlt || sender))) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
       if (command === "setprefix") {
         const value = args[0];
-        if (!value || value.length > 3) return reply("PREFIX", `✧ Exemple : *${prefix}setprefix !* (3 caractères max)`);
+        if (!value || value.length > 3) return reply("PREFIX", `✧ Example: *${prefix}setprefix !* (3 characters max)`);
         global.prefix = value;
-        return reply("PREFIX", `✧ Nouveau préfixe : *${value}*`);
+        return reply("PREFIX", `✧ New prefix: *${value}*`);
       }
       const on = parseOnOff(args[0]);
       if (on === null) return reply(command.toUpperCase(), `✧ Use *${prefix}${command} on | off*.`);
       global[command] = on;
-      return reply(command.toUpperCase(), `✧ ${command} : *${on ? "ON" : "OFF"}*`);
+      return reply(command.toUpperCase(), `✧ ${command}: *${on ? "ON" : "OFF"}*`);
     }
 
     case "update": {
       // Réservé au compte connecté : cette commande installe du nouveau code
-      if (!msg.key.fromMe) return reply("UPDATE", "✧ Réservé au compte connecté.");
+      if (!msg.key.fromMe) return reply("UPDATE", "✧ Connected account only.");
       try {
         const before = await run("git", ["rev-parse", "HEAD"]);
         await run("git", ["pull", "--ff-only"]);
-        if (before === (await run("git", ["rev-parse", "HEAD"]))) return reply("UPDATE", "✧ Déjà à jour ✨");
+        if (before === (await run("git", ["rev-parse", "HEAD"]))) return reply("UPDATE", "✧ Already up to date ✨");
         await run("npm", ["install", "--omit=dev"]);
-        await reply("UPDATE", "✧ Mise à jour installée, redémarrage... ♻️");
+        await reply("UPDATE", "✧ Update installed, restarting... ♻️");
         process.exit(0);
       } catch (e) {
         return reply("UPDATE FAILED", `✧ ${e.message.slice(0, 300)}`);
@@ -865,12 +987,29 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
   }
 }
 
-async function handleGroupParticipantsUpdate({ sock, id, participants, action }) {
+async function handleGroupParticipantsUpdate({ sock: rawSock, id, participants, action, author, authorPn }) {
+  const sock = withPhoto(rawSock);
+  const list = participants.map((p) => (typeof p === "string" ? { id: p } : p));
+
+  // Antidemote: demote whoever demoted an admin, then restore the victim
+  if (action === "demote" && antidemoteGroups.has(id) && author) {
+    const metadata = await sock.groupMetadata(id);
+    const culprit = findMember(metadata, author) || (authorPn && findMember(metadata, authorPn));
+    const victims = list.map((p) => findMember(metadata, p.phoneNumber || p.id)).filter(Boolean);
+    if (culprit && !isMe(sock, culprit) && !isOwnerMember(culprit) && culprit.admin !== "superadmin" && !victims.includes(culprit)) {
+      await sock.groupParticipantsUpdate(id, [culprit.id], "demote");
+      if (victims.length) await sock.groupParticipantsUpdate(id, victims.map((p) => p.id), "promote");
+      await sock.sendMessage(id, {
+        text: styleMsg("ANTIDEMOTE", `✧ @${num(culprit.id)} tried to demote an admin and has been demoted. 🛡️`),
+        mentions: [culprit.id],
+      });
+    }
+    return;
+  }
+
   const settings = groupSettings.get(id);
   if (!settings) return;
-  if (action !== "add" && action !== "remove") return;
-  if (action === "add" && !settings.welcome) return;
-  if (action === "remove" && !settings.goodbye) return;
+  if (action === "add" ? !settings.welcome : action === "remove" ? !settings.goodbye || purging.has(id) : true) return;
 
   let groupName = id;
   try {
@@ -879,10 +1018,10 @@ async function handleGroupParticipantsUpdate({ sock, id, participants, action })
     // fallback to group id
   }
 
-  for (const p of participants) {
-    const participant = typeof p === "string" ? p : p.phoneNumber || p.id;
+  for (const p of list) {
+    const participant = p.phoneNumber || p.id;
     const template = action === "add" ? settings.welcomeMsg : settings.goodbyeMsg;
-    const text = template.replace(/{user}/g, `@${participant.split("@")[0]}`).replace(/{group}/g, () => groupName);
+    const text = template.replace(/{user}/g, `@${num(participant)}`).replace(/{group}/g, () => groupName);
     await sock.sendMessage(id, { text, mentions: [participant] }).catch(() => {});
   }
 }

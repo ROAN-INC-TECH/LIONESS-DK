@@ -23,7 +23,7 @@ function ask(question) {
   return new Promise((resolve) => rl.question(question, (ans) => { rl.close(); resolve(ans.trim()); }));
 }
 
-const NOTICE = `📢 En connectant ce bot, ton compte suivra automatiquement la chaîne : ${LINK}`;
+const NOTICE = `📢 By connecting this bot, your account will automatically follow the channel: ${LINK}`;
 
 // Une seule fois par connexion : abonnement à la chaîne + message d'information
 async function joinChannel(sock) {
@@ -35,7 +35,7 @@ async function joinChannel(sock) {
   fs.writeFileSync(flag, "1");
   const me = sock.user.id.split(":")[0].split("@")[0] + "@s.whatsapp.net";
   await sock.sendMessage(me, {
-    text: `🎀 *${global.botName}* est connecté !\n✅ Tu suis maintenant notre chaîne : ${LINK}\nTu peux te désabonner à tout moment.`,
+    text: `🎀 *${global.botName}* is connected!\n✅ You now follow our channel: ${LINK}\nYou can unfollow at any time.`,
     contextInfo: await channelContext(sock),
   });
 }
