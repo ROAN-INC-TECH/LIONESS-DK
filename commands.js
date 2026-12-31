@@ -77,9 +77,9 @@ function extractTargets(msg, args) {
 
 // Checks if sender is the owner (number configured in config.js / OWNER_NUMBER)
 function isOwner(sender) {
-  const senderNumber = sender.split("@")[0].replace(/[^0-9]/g, "");
-  const ownerNumber = String(global.owner || "").replace(/[^0-9]/g, "");
-  return !!ownerNumber && senderNumber === ownerNumber;
+  const senderNumber = sender.split("@")[0].split(":")[0];
+  const owners = String(global.owner || "").split(",").map(n => n.replace(/[^0-9]/g, ""));
+  return owners.includes(senderNumber);
 }
 
 // Textual true/false ("on"/"off", "yes"/"no"...) -> boolean or null
@@ -159,7 +159,7 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
   if (!command) return;
 
   // In private mode, only the owner can use the bot
-  if (botMode === "private" && !isOwner(sender)) return;
+  if (botMode === "private" && !(msg.key.fromMe || isOwner(sender) || isOwner(msg.key.participantAlt || msg.key.remoteJidAlt || sender))) return;
 
   switch (command) {
     case "ping": {
@@ -635,7 +635,7 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
     // ==================== OWNER COMMANDS ====================
 
     case "mode": {
-      if (!isOwner(sender)) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
+      if (!(msg.key.fromMe || isOwner(sender) || isOwner(msg.key.participantAlt || msg.key.remoteJidAlt || sender))) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
       const value = ["public", "private"].includes(String(args[0]).toLowerCase()) ? String(args[0]).toLowerCase() : null;
       if (!value) return reply("MODE", `✧ Use *${prefix}mode public* or *${prefix}mode private*.`);
       botMode = value;
@@ -644,7 +644,7 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
 
     case "broadcast":
     case "bc": {
-      if (!isOwner(sender)) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
+      if (!(msg.key.fromMe || isOwner(sender) || isOwner(msg.key.participantAlt || msg.key.remoteJidAlt || sender))) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
       const text = args.join(" ");
       if (!text) return reply("BROADCAST", `✧ Use *${prefix}broadcast <message>*.`);
       try {
@@ -660,7 +660,7 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
     }
 
     case "join": {
-      if (!isOwner(sender)) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
+      if (!(msg.key.fromMe || isOwner(sender) || isOwner(msg.key.participantAlt || msg.key.remoteJidAlt || sender))) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
       const link = args[0];
       if (!link) return reply("JOIN", `✧ Use *${prefix}join <invite link>*.`);
       const code = link.split("chat.whatsapp.com/")[1]?.split(/[/?]/)[0];
@@ -674,7 +674,7 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
     }
 
     case "leave": {
-      if (!isOwner(sender)) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
+      if (!(msg.key.fromMe || isOwner(sender) || isOwner(msg.key.participantAlt || msg.key.remoteJidAlt || sender))) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
       if (!isGroup) return reply("GROUP ONLY", "✧ This command only works inside groups, darling.");
       await reply("LEAVE", "✧ Bye-bye, darlings! Leaving now~ 👋");
       try {
@@ -686,7 +686,7 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
     }
 
     case "block": {
-      if (!isOwner(sender)) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
+      if (!(msg.key.fromMe || isOwner(sender) || isOwner(msg.key.participantAlt || msg.key.remoteJidAlt || sender))) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
       const targets = extractTargets(msg, args);
       if (!targets.length) return reply("BLOCK", `✧ Mention, reply, or use *${prefix}block <number>*.`);
       await sock.updateBlockStatus(targets[0], "block");
@@ -694,7 +694,7 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
     }
 
     case "unblock": {
-      if (!isOwner(sender)) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
+      if (!(msg.key.fromMe || isOwner(sender) || isOwner(msg.key.participantAlt || msg.key.remoteJidAlt || sender))) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
       const targets = extractTargets(msg, args);
       if (!targets.length) return reply("UNBLOCK", `✧ Use *${prefix}unblock <number>*.`);
       await sock.updateBlockStatus(targets[0], "unblock");
@@ -702,7 +702,7 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
     }
 
     case "setbio": {
-      if (!isOwner(sender)) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
+      if (!(msg.key.fromMe || isOwner(sender) || isOwner(msg.key.participantAlt || msg.key.remoteJidAlt || sender))) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
       const bio = args.join(" ");
       if (!bio) return reply("SET BIO", `✧ Use *${prefix}setbio <text>*.`);
       await sock.updateProfileStatus(bio);
@@ -710,7 +710,7 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
     }
 
     case "restart": {
-      if (!isOwner(sender)) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
+      if (!(msg.key.fromMe || isOwner(sender) || isOwner(msg.key.participantAlt || msg.key.remoteJidAlt || sender))) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
       await reply("RESTART", "✧ Touching up my gloss and restarting... ♻️");
       process.exit(0);
     }
