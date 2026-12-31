@@ -636,7 +636,7 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
 
     case "mode": {
       if (!isOwner(sender)) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
-      const value = parseOnOff(args[0]) === true ? "public" : parseOnOff(args[0]) === false ? "private" : null;
+      const value = ["public", "private"].includes(String(args[0]).toLowerCase()) ? String(args[0]).toLowerCase() : null;
       if (!value) return reply("MODE", `✧ Use *${prefix}mode public* or *${prefix}mode private*.`);
       botMode = value;
       return reply("MODE", value === "public" ? "✧ Mode: *PUBLIC* — everyone can play! 🌐" : "✧ Mode: *PRIVATE* — owner only. 🔒");
