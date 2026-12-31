@@ -268,13 +268,24 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
 
     case "menu":
     case "lioness": {
-      const text = buildMenu({ botName: global.botName, prefix, owner: global.owner, ownerName: global.ownerName, runtime: runtime() });
+      const text = buildMenu({ botName: global.botName, prefix: global.prefix, owner: global.owner, ownerName: global.ownerName, runtime: runtime() });
       const imgPath = path.join(__dirname, "assets", "lioness.jpg");
-      const contextInfo = await channelContext(sock);
-      if (fs.existsSync(imgPath)) {
-        return sock.sendMessage(from, { image: fs.readFileSync(imgPath), caption: text, contextInfo }, { quoted: msg });
+      // Essaie : image + carte, puis texte + carte, puis texte simple
+      const limit = (p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("délai dépassé")), 20000))]);
+      const contextInfo = await limit(channelContext(sock)).catch(() => ({}));
+      const tries = [
+        ["image", () => ({ image: fs.readFileSync(imgPath), caption: text, contextInfo })],
+        ["texte + chaîne", () => ({ text, contextInfo })],
+        ["texte simple", () => ({ text })],
+      ];
+      for (const [label, content] of tries) {
+        try {
+          return await limit(sock.sendMessage(from, content(), { quoted: msg }));
+        } catch (e) {
+          console.log(`Menu (${label}) :`, e.message);
+        }
       }
-      return sock.sendMessage(from, { text, contextInfo }, { quoted: msg });
+      return;
     }
 
     case "channel":
