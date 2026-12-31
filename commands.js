@@ -203,7 +203,7 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
 
     case "menu":
     case "lioness": {
-      const text = buildMenu({ botName: global.botName, prefix, owner: global.owner, runtime: runtime() });
+      const text = buildMenu({ botName: global.botName, prefix, owner: global.owner, ownerName: global.ownerName, runtime: runtime() });
       const imgPath = path.join(__dirname, "assets", "lioness.jpg");
       if (fs.existsSync(imgPath)) {
         return sock.sendMessage(from, { image: fs.readFileSync(imgPath), caption: text }, { quoted: msg });
