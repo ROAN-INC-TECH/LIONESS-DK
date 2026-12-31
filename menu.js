@@ -13,7 +13,6 @@ function buildMenu({ botName, prefix, owner, ownerName, runtime }) {
     `  ✦ *🌷 𝙿𝚁𝙴𝙵𝙸𝚇: ${prefix}*\n` +
     `· • — — — ✦ ⋅ 🎀 ⋅ ✦ — — — • ·\n\n` +
     `🌸 *GENERAL COMMANDS* 🌸\n` +
-    `  ✧ *${prefix}menu / help*\n` +
     `  ✧ *${prefix}ping*\n` +
     `  ✧ *${prefix}alive*\n` +
     `  ✧ *${prefix}runtime*\n` +
