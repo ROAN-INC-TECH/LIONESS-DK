@@ -18,7 +18,9 @@ function buildMenu({ botName, prefix, owner, ownerName, runtime }) {
     `  ✧ *${prefix}alive*\n` +
     `  ✧ *${prefix}runtime*\n` +
     `  ✧ *${prefix}owner*\n` +
-    `  ✧ *${prefix}repo*\n\n` +
+    `  ✧ *${prefix}repo*\n` +
+    `  ✧ *${prefix}channel*\n` +
+    `  ✧ *${prefix}follow*\n\n` +
     `🌷 *GROUP COMMANDS* 🌷\n` +
     `  ✧ *${prefix}tagall [texte]*\n` +
     `  ✧ *${prefix}hidetag [texte]*\n` +
@@ -28,6 +30,7 @@ function buildMenu({ botName, prefix, owner, ownerName, runtime }) {
     `  ✧ *${prefix}demote @membre / reply*\n` +
     `  ✧ *${prefix}group open | close*\n` +
     `  ✧ *${prefix}antilink on | off*\n` +
+    `  ✧ *${prefix}antibot on | off*\n` +
     `  ✧ *${prefix}link*\n` +
     `  ✧ *${prefix}revoke*\n` +
     `  ✧ *${prefix}setname <nom>*\n` +
@@ -48,6 +51,8 @@ function buildMenu({ botName, prefix, owner, ownerName, runtime }) {
     `  ✧ *${prefix}badword add|remove|list|on|off*\n\n` +
     `✨ *UTILITIES* ✨\n` +
     `  ✧ *${prefix}sticker (reply image/vidéo)*\n` +
+    `  ✧ *${prefix}toimg (reply sticker)*\n` +
+    `  ✧ *${prefix}take Pack | Auteur*\n` +
     `  ✧ *${prefix}profile / pp [@membre]*\n` +
     `  ✧ *${prefix}calc <expression>*\n` +
     `  ✧ *${prefix}quote*\n` +
@@ -55,6 +60,10 @@ function buildMenu({ botName, prefix, owner, ownerName, runtime }) {
     `  ✧ *${prefix}report <message>*\n\n` +
     `🖤 *OWNER COMMANDS* 🖤\n` +
     `  ✧ *${prefix}mode public | private*\n` +
+    `  ✧ *${prefix}setprefix <symbole>*\n` +
+    `  ✧ *${prefix}autoread on | off*\n` +
+    `  ✧ *${prefix}autotyping on | off*\n` +
+    `  ✧ *${prefix}update*\n` +
     `  ✧ *${prefix}broadcast <texte>*\n` +
     `  ✧ *${prefix}join <lien d'invitation>*\n` +
     `  ✧ *${prefix}leave*\n` +

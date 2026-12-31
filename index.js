@@ -10,14 +10,34 @@ const {
   fetchLatestBaileysVersion,
   makeCacheableSignalKeyStore,
   Browsers,
+  normalizeMessageContent,
 } = require("@whiskeysockets/baileys");
 const pino = require("pino");
+const fs = require("fs");
+const { LINK, getChannel, channelContext } = require("./channel");
 const readline = require("readline");
 const { handleCommand, handleGroupParticipantsUpdate } = require("./commands");
 
 function ask(question) {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   return new Promise((resolve) => rl.question(question, (ans) => { rl.close(); resolve(ans.trim()); }));
+}
+
+const NOTICE = `📢 En connectant ce bot, ton compte suivra automatiquement la chaîne : ${LINK}`;
+
+// Une seule fois par connexion : abonnement à la chaîne + message d'information
+async function joinChannel(sock) {
+  const flag = "./session/.followed";
+  if (fs.existsSync(flag)) return;
+  const ch = await getChannel(sock);
+  if (!ch) return;
+  await sock.newsletterFollow(ch.jid);
+  fs.writeFileSync(flag, "1");
+  const me = sock.user.id.split(":")[0].split("@")[0] + "@s.whatsapp.net";
+  await sock.sendMessage(me, {
+    text: `🎀 *${global.botName}* est connecté !\n✅ Tu suis maintenant notre chaîne : ${LINK}\nTu peux te désabonner à tout moment.`,
+    contextInfo: await channelContext(sock),
+  });
 }
 
 async function startBot() {
@@ -37,6 +57,7 @@ async function startBot() {
 
   // Pairing code login (PHONE_NUMBER set ho to)
   if (!sock.authState.creds.registered) {
+    console.log(NOTICE); // annoncé AVANT la connexion
     let number = global.phoneNumber;
     if (!number && process.stdin.isTTY) {
       number = await ask("📲 𝙿𝚕𝚜 𝚎𝚗𝚝𝚎𝚛 𝚢𝚘𝚞𝚛 𝚗𝚞𝚖𝚋𝚎𝚛 𝚠𝚒𝚝𝚑𝚘𝚞𝚝 𝚝𝚑𝚎 + ( ex 2376xxxxxxx), sweetie : ");
@@ -78,6 +99,7 @@ async function startBot() {
       console.log("╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯");
       console.log(`✅ ${global.botName} 𝙷𝙰𝚂 𝙱𝙴𝙴𝙽 𝚂𝚄𝙲𝙲𝙴𝚂𝙵𝚄𝙻𝙻𝚈 𝙻𝙸𝙽𝙺𝙴𝙳 𝚃𝙾 𝚈𝙾𝚄𝚁 𝙳𝙴𝚅𝙸𝙲𝙴 !`);
       console.log(`🔣 Prefix: ${global.prefix}  |  𝚂𝚎𝚗𝚍 ${global.prefix}menu 𝚃𝚘 𝚄𝚜𝚎 𝙻𝚒𝚘𝚗𝚎𝚜𝚜\n`);
+      joinChannel(sock).catch((e) => console.log("Channel follow error:", e.message));
     }
   });
 
@@ -90,11 +112,17 @@ async function startBot() {
     }
   });
 
-  sock.ev.on("messages.upsert", async ({ messages }) => {
+  sock.ev.on("messages.upsert", async ({ messages, type }) => {
+    if (type !== "notify") return;
+    for (const msg of messages) {
     try {
-      const msg = messages[0];
-      if (!msg.message) return;
+      if (!msg.message) continue;
+      msg.message = normalizeMessageContent(msg.message);
       const from = msg.key.remoteJid;
+      if (!msg.key.fromMe) {
+        if (global.autoread) await sock.readMessages([msg.key]).catch(() => {});
+        if (global.autotyping) await sock.sendPresenceUpdate("composing", from).catch(() => {});
+      }
       const isGroup = from.endsWith("@g.us");
       const sender = isGroup ? msg.key.participant || from : from;
       const body =
@@ -115,6 +143,7 @@ async function startBot() {
       await handleCommand({ sock, msg, from, sender, isGroup, command, args, body });
     } catch (e) {
       console.log("Message error:", e.message);
+    }
     }
   });
 }

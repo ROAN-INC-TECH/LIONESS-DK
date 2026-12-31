@@ -2,16 +2,41 @@
 const fs = require("fs");
 const path = require("path");
 const { buildMenu } = require("./menu");
+const { LINK, getChannel, channelContext } = require("./channel");
 
 const startTime = Date.now();
 // Groups where antilink is enabled (in-memory: reset on restart)
 const antilinkGroups = new Set();
+const antibotGroups = new Set();
 // Bot mode: "public" (everyone) or "private" (owner only) — reset on restart
-let botMode = "public";
+let botMode = "private";
 // Warnings per group: key "groupId_userId" -> count
 const warnings = new Map();
 // Settings per group (welcome, goodbye, rules, antibadword...) — in-memory
 const groupSettings = new Map();
+
+// Sauvegarde des réglages sur disque (survit aux redémarrages)
+const DATA = path.join(__dirname, "data.json");
+try {
+  const d = JSON.parse(fs.readFileSync(DATA, "utf8"));
+  d.antilink.forEach((g) => antilinkGroups.add(g));
+  d.antibot.forEach((g) => antibotGroups.add(g));
+  d.warnings.forEach(([k, v]) => warnings.set(k, v));
+  d.settings.forEach(([k, v]) => groupSettings.set(k, v));
+  botMode = d.mode;
+  if (d.prefix) global.prefix = d.prefix;
+  global.autoread = !!d.autoread;
+  global.autotyping = !!d.autotyping;
+} catch (e) {
+  if (e.code !== "ENOENT") console.log("data.json illisible:", e.message);
+}
+function save() {
+  fs.writeFileSync(DATA, JSON.stringify({
+    antilink: [...antilinkGroups], antibot: [...antibotGroups], warnings: [...warnings],
+    settings: [...groupSettings], mode: botMode,
+    prefix: global.prefix, autoread: !!global.autoread, autotyping: !!global.autotyping,
+  }));
+}
 
 const FOOTER = "\n· • — — — ✦ ⋅ 🎀 ⋅ ✦ — — — • ·\n✦ *𝙿𝙾𝚆𝙴𝚁𝙴𝙳 𝙱𝚈 𝙳𝙴𝙼𝙾𝙽 𝙺𝙸𝙽𝙶*";
 
@@ -61,7 +86,7 @@ function runtime() {
 
 async function getGroupInfo(sock, groupId) {
   const metadata = await sock.groupMetadata(groupId);
-  const admins = metadata.participants.filter((p) => p.admin).map((p) => p.id);
+  const admins = metadata.participants.filter((p) => p.admin).flatMap((p) => [p.id, p.phoneNumber, p.lid].filter(Boolean));
   return { metadata, admins };
 }
 
@@ -115,23 +140,62 @@ async function downloadQuotedOrDirectMedia(sock, msg, type) {
   return downloadMediaMessage(target, "buffer", {});
 }
 
+async function videoToWebp(buffer) {
+  const os = require("os");
+  const { execFile } = require("child_process");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stk-"));
+  const input = path.join(dir, "in.mp4"), out = path.join(dir, "out.webp");
+  try {
+    fs.writeFileSync(input, buffer);
+    await new Promise((res, rej) => execFile("ffmpeg", ["-i", input, "-t", "6", "-vf",
+      "fps=12,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:-1:-1:color=0x00000000,format=rgba",
+      "-loop", "0", "-an", "-vcodec", "libwebp", "-q:v", "50", out], (e) => (e ? rej(new Error("ffmpeg requis")) : res())));
+    return fs.readFileSync(out);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function run(cmd, args) {
+  const { execFile } = require("child_process");
+  return new Promise((res, rej) =>
+    execFile(cmd, args, { cwd: __dirname, timeout: 180000 }, (e, out) => (e ? rej(e) : res(out.trim()))));
+}
+
+// Change le nom du pack et l'auteur (métadonnées EXIF du sticker)
+async function renameSticker(buffer, pack, author) {
+  const webp = require("node-webpmux");
+  const json = Buffer.from(JSON.stringify({ "sticker-pack-id": "lioness-dk", "sticker-pack-name": pack, "sticker-pack-publisher": author, emojis: ["🎀"] }));
+  const head = Buffer.from([0x49,0x49,0x2a,0x00,0x08,0x00,0x00,0x00,0x01,0x00,0x41,0x57,0x07,0x00,0x00,0x00,0x00,0x00,0x16,0x00,0x00,0x00]);
+  head.writeUInt32LE(json.length, 14);
+  const img = new webp.Image();
+  await img.load(buffer);
+  img.exif = Buffer.concat([head, json]);
+  return img.save(null);
+}
+
 async function handleCommand({ sock, msg, from, sender, isGroup, command, args, body }) {
   const reply = (title, bodyText) =>
     sock.sendMessage(from, { text: styleMsg(title, bodyText) }, { quoted: msg });
   const prefix = global.prefix;
 
-  // ---- Antilink: checked on EVERY group message, even without prefix ----
-  if (isGroup && antilinkGroups.has(from) && /chat\.whatsapp\.com\/[A-Za-z0-9]+/i.test(body)) {
-    try {
-      const { admins } = await getGroupInfo(sock, from);
-      if (!admins.includes(sender)) {
-        await sock.sendMessage(from, { delete: msg.key });
-        await sock.groupParticipantsUpdate(from, [sender], "remove");
-        await reply("ANTILINK", "✧ Group link detected, darling — member removed for safety! 🖤");
-        return;
+  // ---- Antilink / Antibot : admins, owner et bot lui-même exemptés ----
+  if (isGroup && !msg.key.fromMe && !isOwner(sender)) {
+    const isLink = antilinkGroups.has(from) && /(chat\.whatsapp\.com\/|whatsapp\.com\/channel\/)[A-Za-z0-9]+/i.test(body);
+    // Heuristique : préfixe d'ID utilisé par certaines bibliothèques de bots
+    const isBot = antibotGroups.has(from) && /^BAE5/.test(msg.key.id || "") && msg.key.id.length === 16;
+    if (isLink || isBot) {
+      try {
+        const { admins } = await getGroupInfo(sock, from);
+        if (!admins.includes(sender)) {
+          await sock.sendMessage(from, { delete: msg.key });
+          await sock.groupParticipantsUpdate(from, [sender], "remove");
+          await reply(isBot ? "ANTIBOT" : "ANTILINK", isBot ? "✧ Bot détecté et retiré. 🤖" : "✧ Lien détecté : membre retiré. 🖤");
+          return;
+        }
+      } catch (e) {
+        console.log("Protection (le bot est-il admin ?):", e.message);
       }
-    } catch (e) {
-      // Bot probably isn't admin
     }
   }
 
@@ -161,6 +225,7 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
   // In private mode, only the owner can use the bot
   if (botMode === "private" && !(msg.key.fromMe || isOwner(sender) || isOwner(msg.key.participantAlt || msg.key.remoteJidAlt || sender))) return;
 
+  try {
   switch (command) {
     case "ping": {
       const start = Date.now();
@@ -205,10 +270,29 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
     case "lioness": {
       const text = buildMenu({ botName: global.botName, prefix, owner: global.owner, ownerName: global.ownerName, runtime: runtime() });
       const imgPath = path.join(__dirname, "assets", "lioness.jpg");
+      const contextInfo = await channelContext(sock);
       if (fs.existsSync(imgPath)) {
-        return sock.sendMessage(from, { image: fs.readFileSync(imgPath), caption: text }, { quoted: msg });
+        return sock.sendMessage(from, { image: fs.readFileSync(imgPath), caption: text, contextInfo }, { quoted: msg });
       }
-      return sock.sendMessage(from, { text }, { quoted: msg });
+      return sock.sendMessage(from, { text, contextInfo }, { quoted: msg });
+    }
+
+    case "channel":
+    case "chaine": {
+      return sock.sendMessage(from, { text: styleMsg("CHAÎNE", `✧ ${LINK}`), contextInfo: await channelContext(sock) }, { quoted: msg });
+    }
+
+    case "follow": {
+      // Seul le compte connecté (ou l'owner) peut abonner ce compte
+      if (!(msg.key.fromMe || isOwner(sender))) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
+      const ch = await getChannel(sock);
+      try {
+        if (!ch) throw new Error("introuvable");
+        await sock.newsletterFollow(ch.jid);
+        return reply("CHAÎNE", "✧ Tu suis maintenant la chaîne ! 🎀");
+      } catch (e) {
+        return reply("CHAÎNE", `✧ Suis-la ici : ${LINK}`);
+      }
     }
 
     case "tagall": {
@@ -305,20 +389,17 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
       }
     }
 
-    case "antilink": {
+    case "antilink":
+    case "antibot": {
       if (!isGroup) return reply("GROUP ONLY", "✧ This command only works inside groups, darling. 🌷");
       const { admins } = await getGroupInfo(sock, from);
-      if (!admins.includes(sender)) return reply("ACCESS DENIED", "✧ Admins only, sweetie! 🖤");
-      const action = args[0]?.toLowerCase();
-      if (action === "on") {
-        antilinkGroups.add(from);
-        return reply("ANTILINK", "✧ Antilink is now *ON*. No sneaky links allowed! 🛡️");
-      }
-      if (action === "off") {
-        antilinkGroups.delete(from);
-        return reply("ANTILINK", "✧ Antilink is now *OFF* for this group. 🌷");
-      }
-      return reply("ANTILINK", `✧ Use *${prefix}antilink on* or *${prefix}antilink off*.`);
+      if (!(msg.key.fromMe || isOwner(sender) || admins.includes(sender))) return reply("ACCESS DENIED", "✧ Admins only, sweetie! 🖤");
+      const value = parseOnOff(args[0]);
+      const title = command.toUpperCase();
+      if (value === null) return reply(title, `✧ Use *${prefix}${command} on* or *${prefix}${command} off*.`);
+      const set = command === "antilink" ? antilinkGroups : antibotGroups;
+      value ? set.add(from) : set.delete(from);
+      return reply(title, `✧ ${title} : *${value ? "ON" : "OFF"}* (le bot doit être admin).`);
     }
 
     case "link": {
@@ -378,7 +459,7 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
         "GROUP INFO",
         `✧ Name: *${metadata.subject}*\n` +
           `✧ Members: *${metadata.participants.length}*\n` +
-          `✧ Admins: *${admins.length}*\n` +
+          `✧ Admins: *${metadata.participants.filter((p) => p.admin).length}*\n` +
           `✧ Description: ${metadata.desc || "None yet"}`
       );
     }
@@ -563,23 +644,73 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
     case "sticker":
     case "s": {
       try {
-        const buffer =
-          (await downloadQuotedOrDirectMedia(sock, msg, "imageMessage")) ||
-          (await downloadQuotedOrDirectMedia(sock, msg, "videoMessage"));
-        if (!buffer) return reply("STICKER", `✧ Send or reply to an image/video with *${prefix}sticker*.`);
-        let sharp;
-        try {
-          sharp = require("sharp");
-        } catch (e) {
-          return reply("STICKER", "✧ Missing 'sharp' module. Run: *npm install sharp*");
+        const image = await downloadQuotedOrDirectMedia(sock, msg, "imageMessage");
+        const video = image ? null : await downloadQuotedOrDirectMedia(sock, msg, "videoMessage");
+        if (!image && !video) return reply("STICKER", `✧ Send or reply to an image/video with *${prefix}sticker*.`);
+        let webp;
+        if (image) {
+          const sharp = require("sharp");
+          webp = await sharp(image).resize(512, 512, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } }).webp().toBuffer();
+        } else {
+          webp = await videoToWebp(video); // nécessite ffmpeg
         }
-        const webp = await sharp(buffer)
-          .resize(512, 512, { fit: "contain", background: { r: 0, g: 0, b: 0, alpha: 0 } })
-          .webp()
-          .toBuffer();
         return sock.sendMessage(from, { sticker: webp }, { quoted: msg });
       } catch (e) {
         return reply("STICKER FAILED", `✧ Couldn't make that sticker, babe: ${e.message}`);
+      }
+    }
+
+    case "toimg": {
+      const sticker = await downloadQuotedOrDirectMedia(sock, msg, "stickerMessage");
+      if (!sticker) return reply("TOIMG", `✧ Réponds à un sticker avec *${prefix}toimg*.`);
+      try {
+        const png = await require("sharp")(sticker).png().toBuffer();
+        return sock.sendMessage(from, { image: png }, { quoted: msg });
+      } catch (e) {
+        return reply("TOIMG", `✧ Conversion impossible : ${e.message}`);
+      }
+    }
+
+    case "take": {
+      const sticker = await downloadQuotedOrDirectMedia(sock, msg, "stickerMessage");
+      if (!sticker) return reply("TAKE", `✧ Réponds à un sticker avec *${prefix}take Pack | Auteur*.`);
+      const [pack, author] = args.join(" ").split("|").map((x) => x.trim());
+      try {
+        const out = await renameSticker(sticker, pack || global.botName, author || global.ownerName);
+        return sock.sendMessage(from, { sticker: out }, { quoted: msg });
+      } catch (e) {
+        return reply("TAKE", `✧ Impossible : ${e.message}`);
+      }
+    }
+
+    case "setprefix":
+    case "autoread":
+    case "autotyping": {
+      if (!(msg.key.fromMe || isOwner(sender) || isOwner(msg.key.participantAlt || msg.key.remoteJidAlt || sender))) return reply("OWNER ONLY", "✧ Only my owner can touch that, sweetie. 🖤");
+      if (command === "setprefix") {
+        const value = args[0];
+        if (!value || value.length > 3) return reply("PREFIX", `✧ Exemple : *${prefix}setprefix !* (3 caractères max)`);
+        global.prefix = value;
+        return reply("PREFIX", `✧ Nouveau préfixe : *${value}*`);
+      }
+      const on = parseOnOff(args[0]);
+      if (on === null) return reply(command.toUpperCase(), `✧ Use *${prefix}${command} on | off*.`);
+      global[command] = on;
+      return reply(command.toUpperCase(), `✧ ${command} : *${on ? "ON" : "OFF"}*`);
+    }
+
+    case "update": {
+      // Réservé au compte connecté : cette commande installe du nouveau code
+      if (!msg.key.fromMe) return reply("UPDATE", "✧ Réservé au compte connecté.");
+      try {
+        const before = await run("git", ["rev-parse", "HEAD"]);
+        await run("git", ["pull", "--ff-only"]);
+        if (before === (await run("git", ["rev-parse", "HEAD"]))) return reply("UPDATE", "✧ Déjà à jour ✨");
+        await run("npm", ["install", "--omit=dev"]);
+        await reply("UPDATE", "✧ Mise à jour installée, redémarrage... ♻️");
+        process.exit(0);
+      } catch (e) {
+        return reply("UPDATE FAILED", `✧ ${e.message.slice(0, 300)}`);
       }
     }
 
@@ -718,6 +849,9 @@ async function handleCommand({ sock, msg, from, sender, isGroup, command, args, 
     default:
       return;
   }
+  } finally {
+    if (command !== "restart") save();
+  }
 }
 
 async function handleGroupParticipantsUpdate({ sock, id, participants, action }) {
@@ -734,9 +868,10 @@ async function handleGroupParticipantsUpdate({ sock, id, participants, action })
     // fallback to group id
   }
 
-  for (const participant of participants) {
+  for (const p of participants) {
+    const participant = typeof p === "string" ? p : p.phoneNumber || p.id;
     const template = action === "add" ? settings.welcomeMsg : settings.goodbyeMsg;
-    const text = template.replace(/{user}/g, `@${participant.split("@")[0]}`).replace(/{group}/g, groupName);
+    const text = template.replace(/{user}/g, `@${participant.split("@")[0]}`).replace(/{group}/g, () => groupName);
     await sock.sendMessage(id, { text, mentions: [participant] }).catch(() => {});
   }
 }
