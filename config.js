@@ -4,8 +4,10 @@
 
 
 global.owner = [
-  process.env.OWNER_NUMBER || "237689301479", "2349165133527"
+  process.env.OWNER_NUMBER || "237689301479"
 ];
+
+global.ownerName = process.env.OWNER_NAME || "𝙼𝚁 𝚁𝙾𝙰𝙽";
 
 global.botName = process.env.BOT_NAME || "𝙻𝙸𝙾𝙽𝙴𝚂𝚂 𝙳𝙺";
 global.prefix = process.env.PREFIX || ".";
