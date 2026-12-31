@@ -113,10 +113,12 @@ async function startBot() {
   });
 
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
-    if (type !== "notify") return;
     for (const msg of messages) {
     try {
       if (!msg.message) continue;
+      // ignore seulement l'ancien historique (plus de 2 minutes)
+      const age = Date.now() / 1000 - Number(String(msg.messageTimestamp || 0));
+      if (type !== "notify" && !(age < 120)) continue;
       msg.message = normalizeMessageContent(msg.message);
       const from = msg.key.remoteJid;
       if (!msg.key.fromMe) {
@@ -139,6 +141,8 @@ async function startBot() {
         command = parts[0].toLowerCase();
         args = parts.slice(1);
       }
+
+      if (command) console.log(`📩 Commande reçue : ${command} (${type})`);
 
       await handleCommand({ sock, msg, from, sender, isGroup, command, args, body });
     } catch (e) {
